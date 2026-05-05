@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AMIN - AI Fabric Detector</title>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/mobilenet"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <style>
+        :root { 
+            --rgb-speed: 4s; 
+            --live-border: linear-gradient(90deg, #ff0000, #ff7300, #fffb00, #48ff00, #00ffd5, #002bff, #7a00ff, #ff00c8, #ff0000);
+        }
+        * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+        body {
+            margin: 0; padding: 0;
+            background: radial-gradient(circle at center, #111122, #050505);
+            font-family: 'Segoe UI', Arial, sans-serif;
+            color: white;
+            display: flex; flex-direction: column; align-items: center;
+            min-height: 100vh;
+            border: 5px solid;
+            border-image: var(--live-border) 1;
+            animation: border-flicker 5s linear infinite;
+        }
+
+        @keyframes border-flicker {
+            0% { border-image-source: linear-gradient(0deg, #ff0000, #00ff88, #002bff, #ff00c8); }
+            100% { border-image-source: linear-gradient(360deg, #ff0000, #00ff88, #002bff, #ff00c8); }
+        }
+
+        header {
+            width: 100%; padding: 15px; text-align: center;
+            background: rgba(255, 255, 255, 0.02);
+            border-bottom: 1px solid rgba(255,255,255,0.1);
+            backdrop-filter: blur(5px);
+        }
+
+        .live-info { margin-bottom: 5px; }
+        #liveTime { font-size: 24px; font-weight: bold; color: #00ff88; }
+
+        .container { width: 95%; max-width: 500px; padding: 20px; text-align: center; }
+
+        .video-box {
+            position: relative; width: 100%; aspect-ratio: 1;
+            border-radius: 20px; overflow: hidden;
+            margin-bottom: 20px; border: 2px solid rgba(0, 255, 136, 0.5);
+            background: #000;
+        }
+
+        video { width: 100%; height: 100%; object-fit: cover; }
+
+        .scan-line {
+            position: absolute; top: 0; left: 0; width: 100%; height: 3px;
+            background: #ff0000; box-shadow: 0 0 15px #ff0000;
+            animation: scan 2.5s ease-in-out infinite;
+            z-index: 10;
+        }
+
+        @keyframes scan {
+            0% { top: 0%; } 50% { top: 100%; } 100% { top: 0%; }
+        }
+
+        .result-card {
+            background: rgba(255,255,255,0.05);
+            padding: 20px; border-radius: 15px;
+            border: 1px solid rgba(0,255,136,0.2);
+            margin-bottom: 20px;
+        }
+
+        #prediction { font-size: 20px; font-weight: bold; color: #00ff88; margin-bottom: 5px; }
+        #confidence { font-size: 14px; color: #fff; opacity: 0.7; }
+
+        .btn {
+            background: var(--live-border); background-size: 400%;
+            border: none; padding: 15px 40px; color: white;
+            font-weight: bold; border-radius: 50px; cursor: pointer;
+            text-transform: uppercase; letter-spacing: 1px;
+            animation: rgb-move 8s linear infinite;
+        }
+
+        @keyframes rgb-move { 0% { background-position: 0% 50%; } 100% { background-position: 400% 50%; } }
+
+        .footer-credit { margin-top: 20px; font-size: 12px; opacity: 0.5; }
+    </style>
+</head>
+<body>
+
+<header>
+    <div class="live-info">
+        <div id="liveTime">00:00:00</div>
+        <div style="font-size: 14px; color: #aaa;">AI সুতা শনাক্তকারী সিস্টেম</div>
+    </div>
+</header>
+
+<div class="container">
+    <div class="video-box">
+        <video id="webcam" autoplay playsinline></video>
+        <div class="scan-line"></div>
+    </div>
+
+    <div class="result-card">
+        <div id="prediction">ক্যামেরা লোড হচ্ছে...</div>
+        <div id="confidence">পারমিশন দিন</div>
+    </div>
+
+    <button class="btn" onclick="startDetection()"><i class="fa-solid fa-bolt"></i> স্ক্যান শুরু করো</button>
+
+    <div class="footer-credit">ALL RIGHTS RESERVED BY AL AMIN 2026</div>
+</div>
+
+<script>
+    let model;
+    const video = document.getElementById('webcam');
+    const predEl = document.getElementById('prediction');
+    const confEl = document.getElementById('confidence');
+
+    // ক্যামেরা সেটআপ
+    async function initCamera() {
+        const constraints = {
+            video: { facingMode: "environment" } // পেছনের ক্যামেরা অগ্রাধিকার
+        };
+
+        try {
+            const stream = await navigator.mediaDevices.getUserMedia(constraints);
+            video.srcObject = stream;
+            predEl.innerText = "AI মডেল লোড হচ্ছে...";
+        } catch (err) {
+            console.error(err);
+            // যদি পেছনের ক্যামেরা না পায় তবে যেকোনো ক্যামেরা
+            const fallbackStream = await navigator.mediaDevices.getUserMedia({ video: true });
+            video.srcObject = fallbackStream;
+        }
+    }
+
+    // ডিটেকশন শুরু
+    async function startDetection() {
+        if (!model) {
+            model = await mobilenet.load();
+        }
+        predEl.innerText = "বিশ্লেষণ চলছে...";
+        
+        setInterval(async () => {
+            const predictions = await model.classify(video);
+            let topResult = predictions[0].className.toLowerCase();
+            let prob = Math.round(predictions[0].probability * 100);
+
+            let fabricName = "ফেব্রিক শনাক্ত করা হচ্ছে...";
+            
+            // লজিক ফিল্টার
+            if(topResult.includes('cloth') || topResult.includes('velvet') || topResult.includes('wool') || topResult.includes('linen')) {
+                fabricName = "প্রাকৃতিক সুতা (সুতি/পশম)";
+            } else if(topResult.includes('silk') || topResult.includes('satin') || topResult.includes('jersey')) {
+                fabricName = "সিল্ক বা সিনথেটিক সুতা";
+            } else {
+                fabricName = "টেক্সচার বিশ্লেষণ সম্পন্ন";
+            }
+
+            predEl.innerText = fabricName;
+            confEl.innerText = "নিশ্চয়তা: " + prob + "%";
+        }, 1500);
+    }
+
+    // সময় আপডেট
+    setInterval(() => {
+        document.getElementById('liveTime').innerText = new Date().toLocaleTimeString('bn-BD');
+    }, 1000);
+
+    // অটো স্টার্ট ক্যামেরা
+    window.onload = initCamera;
+</script>
+
+</body>
+</html>
+ttps://trickbd.com"], ["W3Schools", "https://w3schools.com"], ["GitHub", "https://github.com"], ["Medium", "https://medium.com"], ["StackOverflow", "https://stackoverflow.com"], ["GeeksforGeeks", "https://geeksforgeeks.org"], ["HackerRank", "https://hackerrank.com"], ["Codecademy", "https://codecademy.com"], ["MDN Docs", "https://developer.mozilla.org"], ["TutorialsPoint", "https://tutorialspoint.com"]] },
+        { id: 6, title: "৬. লাইভ টিভি", links: [["Toffee", "https://toffeelive.com"], ["Bioscope", "https://bioscopelive.com"], ["JagoBD", "https://jagobd.com"], ["Somoy TV", "https://somoynews.tv/live"], ["Jamuna TV", "https://jamuna.tv/live"], ["Independent", "https://independent24.tv"], ["Bongo BD", "https://bongobd.com"], ["RTV Online", "https://rtvonline.com"], ["Channel I", "https://channelionline.com"], ["Famelack", "https://famelack.com"]] },
+        { id: 7, title: "৭. লাইভ রেডিও", links: [["Radio Garden", "https://radiogarden.com"], ["Betar", "https://betar.gov.bd"], ["Dhaka FM", "https://dhakafm.com.bd"], ["Radio Foorti", "https://radiofoorti.fm"], ["ABC Radio", "https://abcradio.fm"], ["Radio Today", "https://radiotodaybd.fm"], ["TuneIn", "https://tunein.com"], ["myTuner", "https://mytuner-radio.com"], ["BBC News", "https://bbc.com/radio"], ["All Radio", "https://onlineradiobox.com"]] },
+        { id: 8, title: "৮. ইন্টারন্যাশনাল নিউজ", links: [["BBC News", "https://bbc.com"], ["Al Jazeera", "https://aljazeera.com"], ["Reuters", "https://reuters.com"], ["CNN", "https://cnn.com"], ["The Guardian", "https://theguardian.com"], ["NY Times", "https://nytimes.com"], ["Bloomberg", "https://bloomberg.com"], ["DW News", "https://dw.com"], ["Associated Press", "https://apnews.com"], ["RT News", "https://rt.com"]] },
+        { id: 9, title: "৯. ব্যাংকিং ও নিউজ", links: [["BD Bank", "https://bb.org.bd"], ["Prothom Alo", "https://prothomalo.com"], ["Daily Star", "https://thedailystar.net"], ["Bonik Barta", "https://bonikbarta.net"], ["Sonali Bank", "https://sonalibank.com.bd"], ["TBS News", "https://tbsnews.net"], ["Ittefaq", "https://ittefaq.com.bd"], ["Jugantor", "https://jugantor.com"], ["Financial Exp", "https://thefinancialexpress.com.bd"], ["BDNews24", "https://bdnews24.com"]] },
+        { id: 10, title: "১০. টুলস ও ক্যালকুলেটর", links: [
+            ["Loan Calc", "https://www.calculator.net/loan-calculator.html"], 
+            ["Age Calc", "https://www.calculator.net/age-calculator.html"], 
+            ["Scientific Calc", "https://www.desmos.com/scientific"], 
+            ["Unit Conv", "https://www.unitconverters.net/"], 
+            ["Speed Test", "https://www.speedtest.net/"], 
+            ["BMI Calc", "https://www.calculator.net/bmi-calculator.html"], 
+            ["Currency Conv", "https://www.xe.com/currencyconverter/"], 
+            ["Percentage Calc", "https://www.calculator.net/percentage-calculator.html"], 
+            ["Date Calc", "https://www.timeanddate.com/date/duration.html"], 
+            ["QR Maker", "https://www.qr-code-generator.com/"]
+        ] },
+        { id: 11, title: "১১. ফ্রিল্যান্সিং", links: [["Upwork", "https://upwork.com"], ["Fiverr", "https://fiverr.com"], ["Freelancer", "https://freelancer.com"], ["Toptal", "https://toptal.com"], ["Guru", "https://guru.com"], ["99designs", "https://99designs.com"], ["PeoplePerHour", "https://peopleperhour.com"], ["Behance", "https://behance.net"], ["Dribbble", "https://dribbble.com"], ["SimplyHired", "https://simplyhired.com"]] },
+        { id: 12, title: "১২. এআই ডাক্তার (Prescription)", links: [["Doc AI", "https://humayunshariarhimu.github.io/DocAi/"], ["Healthline", "https://healthline.com"], ["WebMD", "https://webmd.com"], ["Mayo Clinic", "https://mayoclinic.org"], ["Medscape", "https://medscape.com"], ["Drugs.com", "https://drugs.com"], ["WHO", "https://who.int"], ["MedlinePlus", "https://medlineplus.gov"], ["Everyday Health", "https://everydayhealth.com"], ["Patient Info", "https://patient.info"]] }
+    ];
+
+    const container = document.getElementById('mainContainer');
+    sections.forEach(s => {
+        const card = document.createElement('div');
+        card.className = 'card';
+        card.innerHTML = `
+            <button class="main-btn" onclick="toggle(this)">${s.title}</button>
+            <div class="content">
+                <div class="link-grid">
+                    ${s.links.map(l => `<a href="${l[1]}" target="_blank" class="sub-btn">${l[0]}</a>`).join('')}
+                </div>
+            </div>
+        `;
+        container.appendChild(card);
+    });
+
+    function toggle(btn) {
+        const content = btn.nextElementSibling;
+        btn.classList.toggle('active');
+        content.style.maxHeight = content.style.maxHeight ? null : content.scrollHeight + "px";
+    }
+
+    function executeSearch() {
+        const engine = document.getElementById('engine-select').value;
+        const query = document.getElementById('search-input').value;
+        if(query) window.open(engine + encodeURIComponent(query), '_blank');
+    }
+    function handleSearch(e) { if(e.key === 'Enter') executeSearch(); }
+
+    function updateClock() {
+        const now = new Date();
+        document.getElementById('clock').innerText = now.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true});
+        document.getElementById('date').innerText = now.toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' }).toUpperCase();
+    }
+    setInterval(updateClock, 1000);
+    updateClock();
+
+    const canvas = document.getElementById('rainCanvas');
+    const ctx = canvas.getContext('2d');
+    canvas.width = window.innerWidth; canvas.height = window.innerHeight;
+    const drops = Array.from({length: 100}, () => ({x: Math.random()*canvas.width, y: Math.random()*canvas.height, len: Math.random()*20, speed: Math.random()*7+3}));
+    function drawRain() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.strokeStyle = "rgba(0, 242, 255, 0.3)";
+        ctx.lineWidth = 1.2;
+        drops.forEach(d => {
+            ctx.beginPath(); ctx.moveTo(d.x, d.y); ctx.lineTo(d.x, d.y + d.len); ctx.stroke();
+            d.y += d.speed; if (d.y > canvas.height) d.y = -20;
+        });
+        requestAnimationFrame(drawRain);
+    }
+    drawRain();
+</script>
+
+</body>
+</html>
+রিমিয়াম ড্যাশবোর্ড ২০২৬ 🔱
+    </footer>
+
+    <script>
+        function toggle(btn) {
+            var panel = btn.nextElementSibling;
+            if (panel.style.maxHeight) {
+                panel.style.maxHeight = null;
+                btn.querySelector("i:last-child").className = "fa-solid fa-chevron-down";
+            } else {
+                panel.style.maxHeight = panel.scrollHeight + "px";
+                btn.querySelector("i:last-child").className = "fa-solid fa-chevron-up";
+            }
+        }
+
+        const pTimes = [
+            {n: "ফজর", t: "04:15"}, {n: "যোহর", t: "12:15"}, 
+            {n: "আসর", t: "16:40"}, {n: "মাগরিব", t: "18:35"}, {n: "এশা", t: "19:55"}
+        ];
+
+        function updateClock() {
+            const now = new Date();
+            document.getElementById('clock').innerText = now.toLocaleTimeString('bn-BD', {hour12: false});
+
+            let next = pTimes[0];
+            for (let p of pTimes) {
+                let [h, m] = p.t.split(':');
+                let target = new Date(); target.setHours(h, m, 0);
+                if (target > now) { next = p; break; }
+            }
+
+            document.getElementById('p-name').innerText = next.n;
+            let [th, tm] = next.t.split(':');
+            let tDate = new Date(); tDate.setHours(th, tm, 0);
+            let diff = tDate - now;
+            if (diff < 0) diff += 86400000;
+
+            let hh = Math.floor(diff/3600000);
+            let mm = Math.floor((diff%3600000)/60000);
+            let ss = Math.floor((diff%60000)/1000);
+            document.getElementById('p-timer').innerText = 
+                (hh < 10 ? '০' : '') + hh.toLocaleString('bn-BD') + ":" + 
+                (mm < 10 ? '০' : '') + mm.toLocaleString('bn-BD') + ":" + 
+                (ss < 10 ? '০' : '') + ss.toLocaleString('bn-BD');
+        }
+        setInterval(updateClock, 1000);
+        updateClock();
+
+        function playSalam() {
+            // সালাম অডিও ফাংশন (যদি প্রয়োজন হয়)
+        }
+    </script>
+</body>
+</html>
